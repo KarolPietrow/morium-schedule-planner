@@ -1,154 +1,117 @@
-import React, { createContext, useState, useEffect, useContext } from 'react';
+import React, { createContext, useState, useEffect, useContext, useCallback } from 'react';
+import { Alert, AppState, Button, Text, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import {SavedClass, ParsedClass, RefreshResult} from '@/types';
-import {fetchLegacySchedule} from "@/api/universityApi";
-import {parseLegacySchedule} from "@/utils/parser";
+import type { SavedClass, ParsedClass, RefreshResult } from '@/types';
+import { fetchSchedule } from '@/api/universityApi';
+import { ScheduleStore } from '@/utils/schedule';
+import { defaultWeekStart, warsawNow } from '@/utils/dates';
 
 interface ScheduleContextType {
     savedClasses: SavedClass[];
-    addClass: (cls: ParsedClass, scheduleId: number) => Promise<void>;
+    visibleClasses: SavedClass[];
+    addClass: (cls: ParsedClass) => Promise<void>;
     removeClass: (classId: string) => Promise<void>;
-    refreshSchedule: () => Promise<RefreshResult>
+    refreshSchedule: () => Promise<RefreshResult>;
     isLoading: boolean;
     isRefreshing: boolean;
+    now: ReturnType<typeof warsawNow>;
+    weekStart: string;
+    setWeekStart: (monday: string) => void;
 }
 
 const ScheduleContext = createContext<ScheduleContextType | undefined>(undefined);
-
 const STORAGE_KEY = '@my_schedule';
 
 export const ScheduleProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     const [savedClasses, setSavedClasses] = useState<SavedClass[]>([]);
-    const [isLoading, setIsLoading] = useState<boolean>(true);
-    const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+    const [isLoading, setIsLoading] = useState(true);
+    const [readFailed, setReadFailed] = useState(false);
+    const [isRefreshing, setIsRefreshing] = useState(false);
+    const [now, setNow] = useState(warsawNow);
+    const [selectedWeek, setWeekStart] = useState<string>();
+    const [store] = useState(() => new ScheduleStore(
+        classes => AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(classes)),
+        setSavedClasses,
+    ));
 
     useEffect(() => {
+        if (readFailed) return;
+        let active = true;
+        async function loadSchedule() {
+            try {
+                const stored = await AsyncStorage.getItem(STORAGE_KEY);
+                if (!active) return;
+                store.restore(stored);
+                setIsLoading(false);
+            } catch {
+                if (active) setReadFailed(true);
+            }
+        }
         loadSchedule();
+        return () => { active = false; };
+    }, [store, readFailed]);
+
+    useEffect(() => {
+        const tick = () => setNow(warsawNow());
+        const timer = setInterval(tick, 60000);
+        const listener = AppState.addEventListener('change', state => {
+            if (state === 'active') tick();
+        });
+        return () => {
+            listener.remove();
+            clearInterval(timer);
+        };
     }, []);
 
-    const loadSchedule = async () => {
+    useEffect(() => {
+        setWeekStart(undefined);
+    }, [now.today]);
+
+    const update = async (edit: Promise<boolean>) => {
         try {
-            const storedData = await AsyncStorage.getItem(STORAGE_KEY);
-            if (storedData) {
-                setSavedClasses(JSON.parse(storedData));
-            }
-        } catch (error) {
-            console.error('Błąd podczas ładowania zapisanego planu:', error);
-        } finally {
-            setIsLoading(false);
+            await edit;
+        } catch {
+            Alert.alert('Nie udało się zapisać zmiany', 'Spróbuj ponownie.');
         }
     };
 
-    const addClass = async (cls: ParsedClass, scheduleId: number) => {
-        try {
-            if (savedClasses.some(c => c.id === cls.id)) {
-                return;
-            }
-
-            const newClass: SavedClass = { ...cls, scheduleId };
-            const updatedSchedule = [...savedClasses, newClass];
-
-            setSavedClasses(updatedSchedule);
-            await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(updatedSchedule));
-        } catch (error) {
-            console.error('Błąd podczas dodawania zajęć:', error);
-        }
-    };
-
-    const removeClass = async (classId: string) => {
-        try {
-            const updatedSchedule = savedClasses.filter(c => c.id !== classId);
-
-            setSavedClasses(updatedSchedule);
-            await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(updatedSchedule));
-        } catch (error) {
-            console.error('Błąd podczas usuwania zajęć:', error);
-        }
-    };
-
-    const refreshSchedule = async (): Promise<RefreshResult> => {
-        if (savedClasses.length === 0) return 'UP_TO_DATE';
-
+    const refreshSchedule = useCallback(async () => {
         setIsRefreshing(true);
         try {
-            // ID kierunków do odświeżenia z planu użytkownika
-            const uniqueScheduleIds = Array.from(new Set(savedClasses.map(c => c.scheduleId)));
-
-            const successfulScheduleIds = new Set<number>();
-            const freshClassesMap = new Map<string, ParsedClass>();
-
-            const fetchPromises = uniqueScheduleIds.map(async (id) => {
-                try {
-                    const rawData = await fetchLegacySchedule(id);
-                    const parsedData = parseLegacySchedule(rawData);
-                    return { scheduleId: id, classes: parsedData, success: true };
-                } catch (error) {
-                    console.error(`Nie udało się pobrać planu dla kierunku ID: ${id}`, error);
-                    return { scheduleId: id, classes: [], success: false };
-                }
-            });
-            const results = await Promise.all(fetchPromises);
-
-            results.forEach(result => {
-                if (result.success) {
-                    successfulScheduleIds.add(result.scheduleId);
-                    result.classes.forEach(cls => {
-                        freshClassesMap.set(cls.id, cls);
-                    });
-                }
-            });
-
-            if (successfulScheduleIds.size === 0 && uniqueScheduleIds.length > 0) {
-                return 'FAILED';
-            }
-
-            const updatedClasses: SavedClass[] = [];
-
-            savedClasses.forEach(savedCls => {
-                if (!successfulScheduleIds.has(savedCls.scheduleId)) {
-                    updatedClasses.push(savedCls);
-                    return;
-                }
-
-                const freshCls = freshClassesMap.get(savedCls.id);
-
-                if (freshCls) {
-                    updatedClasses.push({
-                        ...freshCls,
-                        scheduleId: savedCls.scheduleId,
-                    });
-                }
-            });
-
-            if (JSON.stringify(savedClasses) !== JSON.stringify(updatedClasses)) {
-                setSavedClasses(updatedClasses);
-                await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(updatedClasses));
-                return 'UPDATED';
-            } else {
-                return 'UP_TO_DATE';
-            }
-        } catch (error) {
-            console.error('Błąd podczas odświeżania planów:', error);
-            return 'FAILED'
+            return await store.refresh(fetchSchedule);
         } finally {
             setIsRefreshing(false);
         }
-    };
+    }, [store]);
+
+    const visibleClasses = savedClasses.filter(c => c.source || !c.archived);
+    const weekStart = selectedWeek ?? defaultWeekStart(now.today, visibleClasses);
+
+    if (readFailed) {
+        return (
+            <View style={{ flex: 1, justifyContent: 'center', padding: 24, gap: 16, backgroundColor: '#FFF' }}>
+                <Text style={{ color: '#18181B', textAlign: 'center' }}>
+                    Nie udało się odczytać planu z urządzenia. Zachowaliśmy dotychczasowy zapis.
+                </Text>
+                <Button title="Spróbuj ponownie" onPress={() => setReadFailed(false)} />
+            </View>
+        );
+    }
 
     return (
         <ScheduleContext.Provider value={{
-            savedClasses, addClass, removeClass, refreshSchedule, isLoading, isRefreshing
+            savedClasses, visibleClasses, isLoading, isRefreshing, refreshSchedule,
+            addClass: cls => update(store.add(cls)),
+            removeClass: id => update(store.remove(id)),
+            now, weekStart, setWeekStart,
         }}>
             {children}
         </ScheduleContext.Provider>
     );
-
 };
 
 export const useSchedule = () => {
     const context = useContext(ScheduleContext);
-    if (context === undefined) {
-        throw new Error('useSchedule must be wrapped in a <ScheduleProvider />');
-    }
+    if (!context) throw new Error('useSchedule must be wrapped in a ScheduleProvider');
     return context;
-}
+};

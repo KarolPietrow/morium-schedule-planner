@@ -1,127 +1,67 @@
-import { useTheme } from "@react-navigation/native";
-import {Platform, View, Image} from 'react-native';
-import React, {useEffect} from "react";
-import { NativeTabs } from "expo-router/unstable-native-tabs";
-import { useSchedule } from "@/context/ScheduleContext";
-import {Redirect, Tabs} from "expo-router";
+import React from 'react';
+import { Platform, View, Image, Text } from 'react-native';
+import { useTheme } from 'expo-router';
+import { Tabs } from 'expo-router/js-tabs';
+import { NativeTabs } from 'expo-router/native-tabs';
+import { useSchedule } from '@/context/ScheduleContext';
+import { DAY_NAMES, hasWeekend } from '@/utils/dates';
+
+const weekdays = [
+    { name: 'monday', icon: require('@/assets/images/weekIconsPL/pn.png') },
+    { name: 'tuesday', icon: require('@/assets/images/weekIconsPL/wt.png') },
+    { name: 'wednesday', icon: require('@/assets/images/weekIconsPL/sr.png') },
+    { name: 'thursday', icon: require('@/assets/images/weekIconsPL/cz.png') },
+    { name: 'friday', icon: require('@/assets/images/weekIconsPL/pt.png') },
+];
 
 export default function TabLayout() {
     const { colors } = useTheme();
-    const { savedClasses, isLoading } = useSchedule();
+    const { visibleClasses, isLoading } = useSchedule();
 
-    if (isLoading) {
-        return <View style={{ flex: 1, backgroundColor: colors.background }} />;
-    }
+    if (isLoading) return <View style={{ flex: 1, backgroundColor: colors.background }} />;
+    const empty = visibleClasses.length === 0;
+    const weekend = hasWeekend(visibleClasses);
 
-    const isPlanEmpty = savedClasses.length === 0;
-
-    if (Platform.OS === "ios") {
+    // Keep the five native iOS buttons. Seven days need a bar without a "More" menu.
+    if (Platform.OS === 'ios' && !weekend) {
         return (
-            <NativeTabs
-                labelVisibilityMode="unlabeled"
-                hidden={isPlanEmpty}
-            >
-                <NativeTabs.Trigger name="monday">
-                    <NativeTabs.Trigger.Label hidden={true}>Poniedziałek</NativeTabs.Trigger.Label>
-                    <NativeTabs.Trigger.Icon src={require('@/assets/images/weekIconsPL/pn.png')} renderingMode="template" />
-                </NativeTabs.Trigger>
-
-                <NativeTabs.Trigger name="tuesday">
-                    <NativeTabs.Trigger.Label hidden={true}>Wtorek</NativeTabs.Trigger.Label>
-                    <NativeTabs.Trigger.Icon src={require('@/assets/images/weekIconsPL/wt.png')} renderingMode="template" />
-                </NativeTabs.Trigger>
-
-                <NativeTabs.Trigger name="wednesday">
-                    <NativeTabs.Trigger.Label hidden={true}>Środa</NativeTabs.Trigger.Label>
-                    <NativeTabs.Trigger.Icon src={require('@/assets/images/weekIconsPL/sr.png')} renderingMode="template" />
-                </NativeTabs.Trigger>
-
-                <NativeTabs.Trigger name="thursday">
-                    <NativeTabs.Trigger.Label hidden={true}>Czwartek</NativeTabs.Trigger.Label>
-                    <NativeTabs.Trigger.Icon src={require('@/assets/images/weekIconsPL/cz.png')} renderingMode="template" />
-                </NativeTabs.Trigger>
-
-                <NativeTabs.Trigger name="friday">
-                    <NativeTabs.Trigger.Label hidden={true}>Piątek</NativeTabs.Trigger.Label>
-                    <NativeTabs.Trigger.Icon src={require('@/assets/images/weekIconsPL/pt.png')} renderingMode="template" />
-                </NativeTabs.Trigger>
+            <NativeTabs labelVisibilityMode="unlabeled" hidden={empty}>
+                {weekdays.map(({ name, icon }, i) => (
+                    <NativeTabs.Trigger key={name} name={name}>
+                        <NativeTabs.Trigger.Label hidden>{DAY_NAMES[i + 1]}</NativeTabs.Trigger.Label>
+                        <NativeTabs.Trigger.Icon src={icon} renderingMode="template" />
+                    </NativeTabs.Trigger>
+                ))}
+                <NativeTabs.Trigger name="saturday" hidden />
+                <NativeTabs.Trigger name="sunday" hidden />
             </NativeTabs>
-        )
-    } else {
-        return (
-            <Tabs
-                screenOptions={{
-                    tabBarStyle: isPlanEmpty ? { display: 'none' } : undefined,
-                    tabBarShowLabel: false,
-                    headerShown: false,
-                }}
-            >
-                <Tabs.Screen
-                    name="monday"
-                    options={{
-                        title: 'Poniedz.',
-                        tabBarIcon: ({ color, size }) => (
-                            <Image
-                                source={require('@/assets/images/weekIconsPL/pn.png')}
-                                style={{ width: 30, height: 30, tintColor: color }}
-                                resizeMode="contain"
-                            />
-                        ),
-                    }}
-                />
-                <Tabs.Screen
-                    name="tuesday"
-                    options={{
-                        title: 'Wtorek',
-                        tabBarIcon: ({ color, size }) => (
-                            <Image
-                                source={require('@/assets/images/weekIconsPL/wt.png')}
-                                style={{ width: 30, height: 30, tintColor: color }}
-                                resizeMode="contain"
-                            />
-                        ),
-                    }}
-                />
-                <Tabs.Screen
-                    name="wednesday"
-                    options={{
-                        title: 'Środa',
-                        tabBarIcon: ({ color, size }) => (
-                            <Image
-                                source={require('@/assets/images/weekIconsPL/sr.png')}
-                                style={{ width: 30, height: 30, tintColor: color }}
-                                resizeMode="contain"
-                            />
-                        ),
-                    }}
-                />
-                <Tabs.Screen
-                    name="thursday"
-                    options={{
-                        title: 'Czwartek',
-                        tabBarIcon: ({ color, size }) => (
-                            <Image
-                                source={require('@/assets/images/weekIconsPL/cz.png')}
-                                style={{ width: 30, height: 30, tintColor: color }}
-                                resizeMode="contain"
-                            />
-                        ),
-                    }}
-                />
-                <Tabs.Screen
-                    name="friday"
-                    options={{
-                        title: 'Piątek',
-                        tabBarIcon: ({ color, size }) => (
-                            <Image
-                                source={require('@/assets/images/weekIconsPL/pt.png')}
-                                style={{ width: 30, height: 30, tintColor: color }}
-                                resizeMode="contain"
-                            />
-                        ),
-                    }}
-                />
-            </Tabs>
-        )
+        );
     }
+
+    return (
+        <Tabs screenOptions={{
+            tabBarStyle: empty ? { display: 'none' } : undefined,
+            tabBarShowLabel: false,
+            headerShown: false,
+        }}>
+            {weekdays.map(({ name, icon }, i) => (
+                <Tabs.Screen key={name} name={name} options={{
+                    title: DAY_NAMES[i + 1],
+                    tabBarIcon: ({ color }) => (
+                        <Image source={icon} style={{ width: 30, height: 30, tintColor: color }} resizeMode="contain" />
+                    ),
+                }} />
+            ))}
+            <Tabs.Protected guard={weekend}>
+                <Tabs.Screen name="saturday" options={{
+                    title: DAY_NAMES[6],
+                    tabBarIcon: ({ color }) => <Text style={{ color, fontSize: 17, fontWeight: '700' }}>Sb</Text>,
+                }} />
+                <Tabs.Screen name="sunday" options={{
+                    title: DAY_NAMES[7],
+                    tabBarIcon: ({ color }) => <Text style={{ color, fontSize: 17, fontWeight: '700' }}>Nd</Text>,
+                }} />
+            </Tabs.Protected>
+        </Tabs>
+    );
 }

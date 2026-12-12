@@ -1,10 +1,8 @@
-import { DarkTheme, DefaultTheme, ThemeProvider } from "@react-navigation/native";
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from "expo-router";
 import {Alert, Platform, StatusBar, useColorScheme} from 'react-native';
 import React, {useEffect, useRef} from "react";
-import { NativeTabs } from "expo-router/unstable-native-tabs";
-import { Stack } from "expo-router";
 import {ScheduleProvider, useSchedule} from "@/context/ScheduleContext";
-import * as NavigationBar from 'expo-navigation-bar';
+import { NavigationBar } from 'expo-navigation-bar';
 
 export default function RootLayout() {
     return (
@@ -17,7 +15,7 @@ export default function RootLayout() {
 function MainLayout() {
     const colorScheme = useColorScheme();
 
-    const { isLoading, savedClasses, refreshSchedule } = useSchedule();
+    const { isLoading, refreshSchedule } = useSchedule();
     const hasAutoRefreshed = useRef(false);
 
     useEffect(() => {
@@ -26,7 +24,9 @@ function MainLayout() {
 
             const performAutoRefresh = async () => {
                 const result = await refreshSchedule();
-                if (result === 'UPDATED') {
+                if (result.status === 'PARTIAL') {
+                    Alert.alert('Plan zaktualizowany częściowo', 'Nie udało się odświeżyć wybranych planów.\n' + result.failed.join('\n'));
+                } else if (result.status === 'UPDATED') {
                     Alert.alert(
                         "Zaktualizowano plan",
                         "Pobrano nowe dane z serwerów Moria."

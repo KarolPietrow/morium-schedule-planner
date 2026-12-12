@@ -1,8 +1,7 @@
-import React, { useEffect, useRef } from 'react';
-import {View, Text, StyleSheet, Animated, TouchableOpacity} from 'react-native';
-import { useTheme } from '@react-navigation/native';
+import React from 'react';
+import {View, Text, StyleSheet, TouchableOpacity} from 'react-native';
+import { useRouter, useTheme } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import {useRouter} from "expo-router";
 
 export default function EmptyPlan() {
     const router = useRouter();
@@ -10,7 +9,7 @@ export default function EmptyPlan() {
 
     return (
         <View style={[styles.emptyContainer, { backgroundColor: colors.background }]}>
-            <Ionicons name="calendar-clear-outline" size={64} color={colors.text} style={{ marginBottom: 16 }} />
+            <Ionicons name="calendar-clear-outline" size={64} color={String(colors.text)} style={{ marginBottom: 16 }} />
             <Text style={[styles.emptyTitle, { color: colors.text }]}>Twój plan jest pusty</Text>
             <Text style={[styles.emptySubtitle, { color: colors.text }]}>
                 Nie masz zaplanowanych żadnych zajęć. Dodaj coś do swojego planu, aby zacząć!

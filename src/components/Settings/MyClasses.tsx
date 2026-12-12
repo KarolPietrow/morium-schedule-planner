@@ -1,18 +1,10 @@
 import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, FlatList } from 'react-native';
-import { useTheme } from '@react-navigation/native';
+import { useTheme } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSchedule } from "@/context/ScheduleContext";
 
-const DAY_NAMES: Record<number, string> = {
-    1: 'Poniedziałek',
-    2: 'Wtorek',
-    3: 'Środa',
-    4: 'Czwartek',
-    5: 'Piątek',
-    6: 'Sobota',
-    7: 'Niedziela'
-};
+import { classWhen } from '@/utils/dates';
 
 export default function MyClasses() {
     const { colors } = useTheme();
@@ -26,6 +18,11 @@ export default function MyClasses() {
             })}
             keyExtractor={item => item.id}
             contentContainerStyle={styles.listContainer}
+            ListHeaderComponent={savedClasses.some(c => !c.source) ? (
+                <Text style={{ color: colors.text, lineHeight: 20 }}>
+                    Po zmianie Morii wybierz zajęcia ponownie w „Dodaj zajęcia”. Stary plan pozostaje tutaj do wglądu. Po dodaniu nowych zajęć na siatce zobaczysz tylko nowy plan.
+                </Text>
+            ) : undefined}
             ListEmptyComponent={
                 <View style={styles.placeholder}>
                     <Text style={{ color: colors.text, opacity: 0.5 }}>Nie masz jeszcze dodanych żadnych zajęć.</Text>
@@ -41,7 +38,10 @@ export default function MyClasses() {
                             {item.type} {item.group ? `- Gr. ${item.group}` : ''}
                         </Text>
                         <Text style={{ color: colors.text, opacity: 0.7, fontSize: 13, marginTop: 4 }}>
-                            {DAY_NAMES[item.dayID] || 'Nieznany'}, {item.startTime}-{item.endTime} • {item.room}
+                            {classWhen(item)}
+                        </Text>
+                        <Text style={{ color: colors.text, opacity: 0.7, fontSize: 12, marginTop: 4 }}>
+                            {item.source ? item.source.name + ' · ' + item.source.semesterName : 'Stary plan · bez aktualizacji'}
                         </Text>
                     </View>
                     <TouchableOpacity

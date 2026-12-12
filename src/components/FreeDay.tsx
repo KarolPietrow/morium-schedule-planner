@@ -1,6 +1,6 @@
-import React, { useEffect, useRef } from 'react';
-import { View, Text, StyleSheet, Animated } from 'react-native';
-import { useTheme } from '@react-navigation/native';
+import React from 'react';
+import { View, Text, StyleSheet } from 'react-native';
+import { useTheme } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 
 export default function FreeDay() {
@@ -11,12 +11,12 @@ export default function FreeDay() {
             <Ionicons
                 name="partly-sunny-outline"
                 size={100}
-                color={colors.text}
+                color={String(colors.text)}
                 style={[styles.icon, { opacity: 0.15 }]}
             />
             <Text style={[styles.title, { color: colors.text }]}>Wolne :)</Text>
             <Text style={[styles.subtitle, { color: colors.text }]}>
-                Brak zaplanowanych zajęć na dziś.
+                Brak zaplanowanych zajęć w tym dniu.
             </Text>
         </View>
     );
@@ -28,7 +28,7 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
         alignItems: 'center',
         paddingHorizontal: 32,
-        marginTop: -100,
+        paddingBottom: 80,
     },
     icon: {
         marginBottom: 20,

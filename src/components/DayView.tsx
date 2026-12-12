@@ -1,24 +1,14 @@
-import React, {useEffect, useState, useRef} from 'react';
-import {View, Text, FlatList, StyleSheet, TouchableOpacity, ScrollView, Alert, ActivityIndicator, Modal, Animated} from 'react-native';
+import React, {useState} from 'react';
+import {View, Text, StyleSheet, TouchableOpacity, ScrollView, Alert, ActivityIndicator, Modal, type LayoutChangeEvent} from 'react-native';
 import { useSchedule } from '@/context/ScheduleContext';
-import { RefreshResult } from '@/types';
-import { useTheme } from "@react-navigation/core";
-import { useRouter } from "expo-router";
+import type { SavedClass } from '@/types';
+import { useRouter, useTheme, type Theme } from "expo-router";
+import { dateForDay, DAY_NAMES, formatDate, occursOn } from '@/utils/dates';
+import { timeline, timeToMinutes } from '@/utils/timeline';
 import { Ionicons } from "@expo/vector-icons";
-import { SafeAreaView, useSafeAreaInsets, initialWindowMetrics } from 'react-native-safe-area-context';
+import { useSafeAreaInsets, initialWindowMetrics } from 'react-native-safe-area-context';
 import FreeDay from "@/components/FreeDay";
 import EmptyPlan from "@/components/EmptyPlan";
-
-// TODO: Tłumaczenie na inne języki
-const DAY_NAMES: Record<number, string> = {
-    1: 'Poniedziałek',
-    2: 'Wtorek',
-    3: 'Środa',
-    4: 'Czwartek',
-    5: 'Piątek',
-    6: 'Sobota',
-    7: 'Niedziela'
-};
 
 interface DayViewProps {
     dayID: number; // Dzień tygodnia
@@ -26,12 +16,6 @@ interface DayViewProps {
 
 const HOUR_HEIGHT = 80; // Ile pikseli zajmuje jedna godzina na ekranie
 const PIXELS_PER_MINUTE = HOUR_HEIGHT / 60;
-
-// Zamiana czasu na minuty od północy
-const timeToMinutes = (time: string) => {
-    const [hours, minutes] = time.split(':').map(Number);
-    return hours * 60 + minutes;
-};
 
 const formatGapDuration = (mins: number) => {
     const h = Math.floor(mins / 60);
@@ -42,8 +26,10 @@ const formatGapDuration = (mins: number) => {
 };
 
 interface ClassCardProps {
-    cls: any;
-    colors: any;
+    cls: SavedClass;
+    colors: Theme['colors'];
+    column: number;
+    columns: number;
     topPosition: number;
     classHeight: number;
     onPress: () => void;
@@ -51,7 +37,7 @@ interface ClassCardProps {
 
 const CARD_PADDING_VERTICAL = 19;
 
-function ClassCard({ cls, colors, topPosition, classHeight, onPress }: ClassCardProps) {
+function ClassCard({ cls, colors, column, columns, topPosition, classHeight, onPress }: ClassCardProps) {
     const [contentHeight, setContentHeight] = useState(Infinity);
     const [rowHeights, setRowHeights] = useState<Record<string, number>>({});
 
@@ -61,7 +47,7 @@ function ClassCard({ cls, colors, topPosition, classHeight, onPress }: ClassCard
     const isShortClass = durationMins <= 55;
 
 
-    const setRowHeight = (key: string) => (e: any) => {
+    const setRowHeight = (key: string) => (e: LayoutChangeEvent) => {
         const h = e.nativeEvent.layout.height;
         setRowHeights(prev => (prev[key] === h ? prev : { ...prev, [key]: h }));
     };
@@ -84,6 +70,8 @@ function ClassCard({ cls, colors, topPosition, classHeight, onPress }: ClassCard
             style={[
                 styles.classCard,
                 {
+                    left: `${column * 100 / columns}%`,
+                    width: `${100 / columns}%`,
                     top: topPosition,
                     height: classHeight,
                     backgroundColor: colors.card,
@@ -99,7 +87,7 @@ function ClassCard({ cls, colors, topPosition, classHeight, onPress }: ClassCard
         >
             <View style={styles.cardIndicator} />
             <View
-                style={styles.cardContent}
+                style={[styles.cardContent, durationMins <= 30 && { paddingVertical: 0 }]}
                 onLayout={e => setContentHeight(e.nativeEvent.layout.height)}
             >
                 <Text
@@ -113,13 +101,13 @@ function ClassCard({ cls, colors, topPosition, classHeight, onPress }: ClassCard
 
                 <View style={styles.detailsRow} onLayout={setRowHeight('time')}>
                     <View style={styles.iconText}>
-                        <Ionicons name="time-outline" size={15} color={colors.text} style={styles.icon} />
+                        <Ionicons name="time-outline" size={15} color={String(colors.text)} style={styles.icon} />
                         <Text style={[styles.infoText, { color: colors.text }]}>
                             {cls.startTime} - {cls.endTime}
                         </Text>
                     </View>
                     <View style={[styles.iconText, { flexShrink: 1, paddingLeft: 8 }]}>
-                        <Ionicons name="location-outline" size={15} color={colors.text} style={styles.icon} />
+                        <Ionicons name="location-outline" size={15} color={String(colors.text)} style={styles.icon} />
                         <Text style={[styles.infoText, { color: colors.text }]} numberOfLines={1}>
                             {cls.room}
                         </Text>
@@ -129,7 +117,7 @@ function ClassCard({ cls, colors, topPosition, classHeight, onPress }: ClassCard
                 {showLecturer && (
                     <View style={styles.detailsRow} onLayout={setRowHeight('lecturer')}>
                         <View style={[styles.iconText, { flexShrink: 1 }]}>
-                            <Ionicons name="person-outline" size={15} color={colors.text} style={styles.icon} />
+                            <Ionicons name="person-outline" size={15} color={String(colors.text)} style={styles.icon} />
                             <Text style={[styles.infoText, { color: colors.text }]} numberOfLines={1}>
                                 {cls.lecturer}
                             </Text>
@@ -155,39 +143,14 @@ function ClassCard({ cls, colors, topPosition, classHeight, onPress }: ClassCard
 }
 
 interface ClassDetailsModalProps {
-    cls: any;
+    cls: SavedClass | null;
     visible: boolean;
     onClose: () => void;
-    colors: any;
+    colors: Theme['colors'];
 }
 
 function ClassDetailsModal({ cls, visible, onClose, colors }: ClassDetailsModalProps) {
-    const animValue = useRef(new Animated.Value(0)).current;
-
-    useEffect(() => {
-        if (visible) {
-            Animated.spring(animValue, {
-                toValue: 1,
-                friction: 6,
-                tension: 40,
-                useNativeDriver: true,
-            }).start();
-        } else {
-            animValue.setValue(0);
-        }
-    }, [visible]);
-
     if (!cls) return null;
-
-    const rotateY = animValue.interpolate({
-        inputRange: [0, 1],
-        outputRange: ['90deg', '0deg']
-    });
-
-    const scale = animValue.interpolate({
-        inputRange: [0, 1],
-        outputRange: [0.5, 1]
-    });
 
     return (
         <Modal
@@ -201,18 +164,17 @@ function ClassDetailsModal({ cls, visible, onClose, colors }: ClassDetailsModalP
                 activeOpacity={1}
                 onPress={onClose}
             >
-                <TouchableOpacity activeOpacity={1}>
-                    <Animated.View
+                <TouchableOpacity activeOpacity={1} style={{ maxHeight: '85%', width: '100%', maxWidth: 350 }}>
+                    <View
                         style={[
                             styles.expandedCard,
                             {
                                 backgroundColor: colors.card,
                                 borderColor: colors.border,
-                                transform: [{ perspective: 1000 }, { rotateY }, { scale }]
                             }
                         ]}
                     >
-                        <View style={styles.expandedCardContent}>
+                        <ScrollView contentContainerStyle={styles.expandedCardContent}>
                             <Text style={[styles.expandedTitle, { color: colors.text }]}>{cls.subject}</Text>
 
                             <View style={styles.expandedRow}>
@@ -241,8 +203,9 @@ function ClassDetailsModal({ cls, visible, onClose, colors }: ClassDetailsModalP
                                     <Text style={[styles.expandedText, { color: colors.text }]}>Gr. {cls.group}</Text>
                                 </View>
                             )}
-                        </View>
-                    </Animated.View>
+                            {cls.note && <Text style={{ color: colors.text, lineHeight: 20 }}>{cls.note}</Text>}
+                        </ScrollView>
+                    </View>
                 </TouchableOpacity>
             </TouchableOpacity>
         </Modal>
@@ -251,33 +214,31 @@ function ClassDetailsModal({ cls, visible, onClose, colors }: ClassDetailsModalP
 
 
 export default function DayView({ dayID }: DayViewProps) {
-    const { savedClasses, isLoading, isRefreshing, refreshSchedule } = useSchedule();
+    const { visibleClasses, isLoading, isRefreshing, refreshSchedule, now, weekStart, setWeekStart } = useSchedule();
     const { colors } = useTheme();
     const router = useRouter();
     const insets = useSafeAreaInsets();
 
-    const [currentTimeData, setCurrentTimeData] = useState({ isToday: false, minutes: 0 });
-    const [selectedClass, setSelectedClass] = useState<any | null>(null);
-
-    const updateTime = () => {
-        const plDate = new Date();
-        const jsDay = plDate.getDay();
-        const currentDayID = jsDay === 0 ? 7 : jsDay;
-        setCurrentTimeData({
-            isToday: currentDayID === dayID,
-            minutes: plDate.getHours() * 60 + plDate.getMinutes(),
-        });
-    };
+    const [selectedId, setSelectedId] = useState<string | null>(null);
+    const isLegacy = visibleClasses.length > 0 && !visibleClasses[0].source;
+    const date = dateForDay(weekStart, dayID, 0);
+    const thisWeek = dateForDay(now.today, 1, 0);
 
     const handleRefresh = async () => {
         const result = await refreshSchedule();
 
-        switch (result) {
+        switch (result.status) {
             case 'UPDATED':
                 Alert.alert("Zaktualizowano plan", "Pobrano nowe dane z serwerów Moria.");
                 break;
             case 'UP_TO_DATE':
                 Alert.alert("Plan aktualny", "Nie znaleziono zmian na serwerach Moria.");
+                break;
+            case 'PARTIAL':
+                Alert.alert('Plan zaktualizowany częściowo', 'Nie udało się odświeżyć wybranych planów.\n' + result.failed.join('\n'));
+                break;
+            case 'LEGACY':
+                Alert.alert('Stary plan', 'Po zmianie Morii wybierz zajęcia ponownie w ustawieniach.');
                 break;
             case 'FAILED':
                 Alert.alert("Błąd aktualizacji planu", "Upewnij się, że serwery Moria są dostępne.");
@@ -285,64 +246,24 @@ export default function DayView({ dayID }: DayViewProps) {
         }
     };
 
-    useEffect(() => {
-        updateTime();
-        const interval = setInterval(updateTime, 60000);
-        return () => clearInterval(interval);
-    }, [dayID]);
-
     const topPadding = insets.top > 0
         ? insets.top
         : (initialWindowMetrics?.insets.top ?? 47);
 
-    const isPlanEmpty = savedClasses.length === 0;
-
-    const dayName = DAY_NAMES[dayID] || 'N/A';
-
-    const dayClasses = savedClasses
-        .filter(c => c.dayID === dayID)
-        .sort((a, b) => a.startTime.localeCompare(b.startTime));
-
-    let minHour = 10;
-    let maxHour = 20;
-
-    if (dayClasses.length > 0) {
-        dayClasses.forEach(cls => {
-            const startH = parseInt(cls.startTime.split(':')[0], 10);
-            const endH = parseInt(cls.endTime.split(':')[0], 10);
-            if (startH < minHour) minHour = startH;
-            if (endH > maxHour) maxHour = endH + 1;
-        });
-    }
-
+    const { entries, gaps } = timeline(visibleClasses.filter(cls => occursOn(cls, date)));
+    const selectedClass = entries.find(e => e.cls.id === selectedId)?.cls ?? null;
+    const minHour = Math.min(10, ...entries.map(e => Math.floor(e.start / 60)));
+    const maxHour = Math.max(20, ...entries.map(e => Math.ceil(e.end / 60)));
     const hours = Array.from({ length: maxHour - minHour + 1 }, (_, i) => minHour + i);
 
-    const gaps = [];
-    for (let i = 0; i < dayClasses.length - 1; i++) {
-        const currentClass = dayClasses[i];
-        const nextClass = dayClasses[i + 1];
-
-        const endMins = timeToMinutes(currentClass.endTime);
-        const nextStartMins = timeToMinutes(nextClass.startTime);
-        const gapMins = nextStartMins - endMins;
-
-        if (gapMins >= 45) {
-            gaps.push({
-                id: `gap-${i}`,
-                startMins: endMins,
-                durationMins: gapMins,
-            });
-        }
-    }
-
-    if (isPlanEmpty) {
-        return <EmptyPlan/>
+    if (visibleClasses.length === 0) {
+        return <EmptyPlan/>;
     }
 
     return (
         <View style={[styles.container, { backgroundColor: colors.background, paddingTop: topPadding }]}>
             <View style={styles.header}>
-                <Text style={[styles.headerTitle, { color: colors.text }]}>{dayName}</Text>
+                <Text style={[styles.headerTitle, { color: colors.text }]} numberOfLines={1} adjustsFontSizeToFit>{DAY_NAMES[dayID]}</Text>
                 <View style={styles.headerActions}>
                     <TouchableOpacity
                         onPress={handleRefresh}
@@ -350,9 +271,9 @@ export default function DayView({ dayID }: DayViewProps) {
                         disabled={isRefreshing}
                     >
                         {isRefreshing ? (
-                            <ActivityIndicator size="small" color={colors.text} />
+                            <ActivityIndicator size="small" color={String(colors.text)} />
                         ) : (
-                            <Ionicons name="refresh-outline" size={28} color={colors.text} />
+                            <Ionicons name="refresh-outline" size={28} color={String(colors.text)} />
                         )}
                     </TouchableOpacity>
 
@@ -360,14 +281,34 @@ export default function DayView({ dayID }: DayViewProps) {
                         onPress={() => router.push('/settings')}
                         style={styles.actionButton}
                     >
-                        <Ionicons name="options-outline" size={28} color={colors.text} />
+                        <Ionicons name="options-outline" size={28} color={String(colors.text)} />
                     </TouchableOpacity>
                 </View>
             </View>
 
+            {isLegacy ? (
+                <TouchableOpacity style={styles.legacyNotice} onPress={() => router.push('/settings')}>
+                    <Text style={{ color: colors.text }}>Stary plan bez aktualizacji. Wybierz zajęcia ponownie w ustawieniach.</Text>
+                </TouchableOpacity>
+            ) : (
+                <View style={styles.dateBar}>
+                    <TouchableOpacity accessibilityLabel="Poprzedni tydzień" hitSlop={8} onPress={() => setWeekStart(dateForDay(weekStart, 1, -1))}>
+                        <Ionicons name="chevron-back" size={22} color={String(colors.text)} />
+                    </TouchableOpacity>
+                    <TouchableOpacity accessibilityLabel="Wróć do bieżącego tygodnia" hitSlop={8} onPress={() => setWeekStart(thisWeek)} style={{ flexShrink: 1 }}>
+                        <Text style={{ color: colors.text, fontWeight: '600', textAlign: 'center' }}>
+                            {formatDate(date)}{date === now.today ? ' · Dzisiaj' : weekStart !== thisWeek ? ' · Wróć do tego tygodnia' : ''}
+                        </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity accessibilityLabel="Następny tydzień" hitSlop={8} onPress={() => setWeekStart(dateForDay(weekStart, 1, 1))}>
+                        <Ionicons name="chevron-forward" size={22} color={String(colors.text)} />
+                    </TouchableOpacity>
+                </View>
+            )}
+
             {isLoading ? (
                 <Text style={[styles.statusText, { color: colors.text }]}>Ładowanie...</Text>
-            ) : (dayClasses.length === 0) ? (
+            ) : (entries.length === 0) ? (
                 <FreeDay/>
             ) : (
                 <ScrollView
@@ -392,7 +333,7 @@ export default function DayView({ dayID }: DayViewProps) {
 
                         {gaps.map(gap => (
                             <View
-                                key={gap.id}
+                                key={gap.startMins}
                                 style={[
                                     styles.gapContainer,
                                     {
@@ -402,7 +343,7 @@ export default function DayView({ dayID }: DayViewProps) {
                                 ]}
                             >
                                 <View style={[styles.gapPill, { backgroundColor: colors.border }]}>
-                                    <Ionicons name="cafe-outline" size={14} color={colors.text} style={{ opacity: 0.8, marginRight: 6 }} />
+                                    <Ionicons name="cafe-outline" size={14} color={String(colors.text)} style={{ opacity: 0.8, marginRight: 6 }} />
                                     <Text style={[styles.gapText, { color: colors.text }]}>
                                         {formatGapDuration(gap.durationMins)}
                                     </Text>
@@ -411,33 +352,27 @@ export default function DayView({ dayID }: DayViewProps) {
                         ))}
 
                         {/* Rysowanie kafelków zajęć */}
-                        {dayClasses.map(cls => {
-                            const startMins = timeToMinutes(cls.startTime);
-                            const endMins = timeToMinutes(cls.endTime);
-                            const durationMins = endMins - startMins;
-
-                            // Obliczanie pozycji (odstęp od góry) i wysokości kafelka
-                            const topPosition = (startMins - minHour * 60) * PIXELS_PER_MINUTE;
-                            const classHeight = durationMins * PIXELS_PER_MINUTE;
-
-                            return (
+                        <View style={styles.cardArea} pointerEvents="box-none">
+                            {entries.map(({ cls, start, end, column, columns }) => (
                                 <ClassCard
                                     key={cls.id}
                                     cls={cls}
                                     colors={colors}
-                                    topPosition={topPosition}
-                                    classHeight={classHeight}
-                                    onPress={() => setSelectedClass(cls)}
+                                    column={column}
+                                    columns={columns}
+                                    topPosition={(start - minHour * 60) * PIXELS_PER_MINUTE}
+                                    classHeight={(end - start) * PIXELS_PER_MINUTE}
+                                    onPress={() => setSelectedId(cls.id)}
                                 />
-                            );
-                        })}
+                            ))}
+                        </View>
 
-                        {currentTimeData.isToday && currentTimeData.minutes >= minHour * 60 && currentTimeData.minutes <= maxHour * 60 && (
+                        {date === now.today && now.minutes >= minHour * 60 && now.minutes <= maxHour * 60 && (
                             <View
                                 style={[
                                     styles.currentTimeContainer,
                                     {
-                                        top: (currentTimeData.minutes - minHour * 60) * PIXELS_PER_MINUTE
+                                        top: (now.minutes - minHour * 60) * PIXELS_PER_MINUTE
                                     }
                                 ]}
                             >
@@ -451,7 +386,7 @@ export default function DayView({ dayID }: DayViewProps) {
             <ClassDetailsModal
                 cls={selectedClass}
                 visible={selectedClass !== null}
-                onClose={() => setSelectedClass(null)}
+                onClose={() => setSelectedId(null)}
                 colors={colors}
             />
 
@@ -465,7 +400,9 @@ const styles = StyleSheet.create({
         flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
         paddingHorizontal: 20, paddingTop: 10, paddingBottom: 15,
     },
-    headerTitle: { fontSize: 32, fontWeight: 'bold' },
+    headerTitle: { flex: 1, fontSize: 32, fontWeight: 'bold' },
+    dateBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, paddingBottom: 14 },
+    legacyNotice: { marginHorizontal: 20, marginBottom: 16, padding: 12, borderRadius: 10, backgroundColor: '#4F46E51A' },
     manageButton: { padding: 4 },
     statusText: { textAlign: 'center', marginTop: 40, fontSize: 16 },
     scrollContent: {
@@ -491,10 +428,9 @@ const styles = StyleSheet.create({
         borderBottomWidth: 1,
         opacity: 0.5,
     },
+    cardArea: { position: 'absolute', top: 0, bottom: 0, left: 55, right: 15 },
     classCard: {
         position: 'absolute',
-        left: 55,
-        right: 15,
         borderRadius: 8,
         borderWidth: 1,
         flexDirection: 'row',
@@ -634,6 +570,7 @@ const styles = StyleSheet.create({
         marginBottom: 16,
     },
     expandedText: {
+        flex: 1,
         fontSize: 16,
         marginLeft: 12,
         fontWeight: '500',

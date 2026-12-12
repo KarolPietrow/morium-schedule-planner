@@ -1,50 +1,36 @@
-import { ScheduleBasicInfo, StudentsListApiResponse } from "@/types";
+import type { ScheduleBasicInfo, Semester } from '../types';
+import { parseSchedule, parseSchedules, parseSemesters } from '../utils/parser.ts';
 
-const BASE_URL = 'https://moria.umcs.lublin.pl';
+const BASE_URL = 'https://moria.umcs.lublin.pl/api';
 
-/**
- * Pobiera listę wszystkich dostępnych planów (kierunków, roczników, grup).
- * Zwraca surową tablicę obiektów: { id: number, name: string }
- */
-export const fetchSchedulesList = async (): Promise<ScheduleBasicInfo[]> => {
+async function getJSON(path: string): Promise<unknown> {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15000);
     try {
-        const response = await fetch(`${BASE_URL}/api/students_list`);
-
-        if (!response.ok) {
-            throw new Error(`Błąd serwera API: ${response.status}`);
+        const response = await fetch(BASE_URL + path, {
+            headers: { Accept: 'application/json' },
+            signal: controller.signal,
+        });
+        if (response.status !== 200 || !response.headers.get('content-type')?.includes('application/json')) {
+            throw new Error(`Nieprawidłowa odpowiedź Morii (HTTP ${response.status})`);
         }
-
-        const data = await response.json();
-
-        if (data.status === 'ok' && data.result && data.result.array) {
-            return data.result.array;
-        } else {
-            throw new Error('Nieoczekiwany format odpowiedzi z API');
-        }
-    } catch (error) {
-        console.error('Błąd pobierania listy kierunków:', error);
-        throw error;
+        return await response.json();
+    } finally {
+        clearTimeout(timeout);
     }
-};
+}
 
-/**
- * Pobiera surowe dane konkretnego planu z "Legacy API".
- * Zwraca długi ciąg znaków (String) z danymi oddzielonymi tabulacjami.
- * @param {number} scheduleId - ID planu (np. 840)
- */
-export const fetchLegacySchedule = async (scheduleId: number | string): Promise<string> => {
-    try {
-        const response = await fetch(`${BASE_URL}/api/legacy/${scheduleId}`);
+export async function fetchSemesters() {
+    return parseSemesters(await getJSON('/semester'));
+}
 
-        if (!response.ok) {
-            throw new Error(`Błąd serwera Legacy API: ${response.status}`);
-        }
+export async function fetchSchedulesList(semester: Semester) {
+    const path = `/semester/scheduled_participants?id_semester=${semester.id}&notes=false`;
+    return parseSchedules(await getJSON(path), semester);
+}
 
-        const textData = await response.text();
-        return textData;
-
-    } catch (error) {
-        console.error(`Błąd pobierania planu o ID ${scheduleId}:`, error);
-        throw error;
-    }
-};
+export async function fetchSchedule(source: ScheduleBasicInfo) {
+    const path = `/plan?id_semester=${source.semesterId}&id_programme_edition=${source.id}`
+        + '&include=allowed_weekdays,notes,course_order&conflicts=false';
+    return parseSchedule(await getJSON(path), source);
+}

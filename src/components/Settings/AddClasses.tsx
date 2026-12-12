@@ -1,21 +1,11 @@
-import React, { useEffect, useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, TextInput, Keyboard, ActivityIndicator, FlatList } from 'react-native';
-import { useTheme } from '@react-navigation/native';
+import React, { useEffect, useRef, useState } from 'react';
+import { View, Text, TouchableOpacity, StyleSheet, TextInput, Keyboard, ActivityIndicator, FlatList, ScrollView } from 'react-native';
+import { useTheme } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { ParsedClass, ScheduleBasicInfo } from "@/types";
-import { fetchLegacySchedule, fetchSchedulesList } from "@/api/universityApi";
+import type { ParsedClass, ScheduleBasicInfo, Semester } from "@/types";
+import { fetchSchedule, fetchSchedulesList, fetchSemesters } from "@/api/universityApi";
 import { useSchedule } from "@/context/ScheduleContext";
-import { parseLegacySchedule } from "@/utils/parser";
-
-const DAY_NAMES: Record<number, string> = {
-    1: 'Poniedziałek',
-    2: 'Wtorek',
-    3: 'Środa',
-    4: 'Czwartek',
-    5: 'Piątek',
-    6: 'Sobota',
-    7: 'Niedziela'
-};
+import { classWhen, warsawNow } from '@/utils/dates';
 
 interface GroupedSubject {
     subjectName: string;
@@ -23,61 +13,70 @@ interface GroupedSubject {
 }
 
 export default function AddClasses() {
-    const { colors } = useTheme();
+    const { colors, dark } = useTheme();
     const { savedClasses, addClass, removeClass } = useSchedule();
 
     const [schedules, setSchedules] = useState<ScheduleBasicInfo[]>([]);
     const [searchQuery, setSearchQuery] = useState('');
-    const [isLoadingSchedules, setIsLoadingSchedules] = useState(false);
+    const [semesters, setSemesters] = useState<Semester[]>([]);
+    const [semester, setSemester] = useState<Semester>();
+    const [isLoadingSchedules, setIsLoadingSchedules] = useState(true);
+    const [hasSchedulesError, setHasSchedulesError] = useState(false);
+    const listRequestId = useRef(0);
 
     const [selectedSchedule, setSelectedSchedule] = useState<ScheduleBasicInfo | null>(null);
     const [groupedClasses, setGroupedClasses] = useState<GroupedSubject[]>([]);
     const [isLoadingClasses, setIsLoadingClasses] = useState(false);
+    const [hasClassesError, setHasClassesError] = useState(false);
     const [expandedSubject, setExpandedSubject] = useState<string | null>(null);
+    const classesRequestId = useRef(0);
 
     useEffect(() => {
         loadSchedulesList();
+        return () => {
+            listRequestId.current++;
+            classesRequestId.current++;
+        };
     }, []);
 
-    const loadSchedulesList = async () => {
+    const loadSchedulesList = async (choice?: Semester) => {
+        const requestId = ++listRequestId.current;
+        setHasSchedulesError(false);
+        setIsLoadingSchedules(true);
+        setSchedules([]);
+        setSemester(choice);
         try {
-            setIsLoadingSchedules(true);
-            const list = await fetchSchedulesList();
-
-            const validSchedules = list
-                .filter(s => s.name && s.name.trim() !== '')
-                .sort((a, b) => {
-                    const matchA = a.name.match(/^(\d+)\s+(.*)/);
-                    const matchB = b.name.match(/^(\d+)\s+(.*)/);
-                    const textA = matchA ? matchA[2] : a.name;
-                    const textB = matchB ? matchB[2] : b.name;
-                    const numA = matchA ? parseInt(matchA[1], 10) : 0;
-                    const numB = matchB ? parseInt(matchB[1], 10) : 0;
-
-                    const textCompare = textA.localeCompare(textB, 'pl');
-                    if (textCompare !== 0) return textCompare;
-                    return numA - numB;
-                });
-
-            setSchedules(validSchedules);
-        } catch (err) {
-            console.error('Błąd pobierania kierunków:', err);
+            if (!choice) {
+                const available = await fetchSemesters();
+                if (requestId !== listRequestId.current) return;
+                const today = warsawNow().today;
+                choice = available.find(s => s.end >= today) ?? available[available.length - 1];
+                setSemesters(available);
+                setSemester(choice);
+            }
+            const list = await fetchSchedulesList(choice);
+            if (requestId === listRequestId.current) setSchedules(list);
+        } catch {
+            if (requestId === listRequestId.current) setHasSchedulesError(true);
         } finally {
-            setIsLoadingSchedules(false);
+            if (requestId === listRequestId.current) setIsLoadingSchedules(false);
         }
     };
 
     const handleSelectSchedule = async (schedule: ScheduleBasicInfo) => {
+        const requestId = ++classesRequestId.current;
         Keyboard.dismiss();
         setSelectedSchedule(schedule);
         setExpandedSubject(null);
+        setGroupedClasses([]);
+        setHasClassesError(false);
         setIsLoadingClasses(true);
 
         try {
-            const rawData = await fetchLegacySchedule(schedule.id);
-            const parsedData = parseLegacySchedule(rawData);
+            const parsedData = await fetchSchedule(schedule);
+            if (requestId !== classesRequestId.current) return;
 
-            const grouped: Record<string, ParsedClass[]> = {};
+            const grouped: Record<string, ParsedClass[]> = Object.create(null);
             parsedData.forEach(cls => {
                 if (!grouped[cls.subject]) {
                     grouped[cls.subject] = [];
@@ -92,10 +91,10 @@ export default function AddClasses() {
 
             groupedArray.sort((a, b) => a.subjectName.localeCompare(b.subjectName, 'pl'));
             setGroupedClasses(groupedArray);
-        } catch (err) {
-            console.error('Błąd pobierania planu:', err);
+        } catch {
+            if (requestId === classesRequestId.current) setHasClassesError(true);
         } finally {
-            setIsLoadingClasses(false);
+            if (requestId === classesRequestId.current) setIsLoadingClasses(false);
         }
     };
 
@@ -108,8 +107,8 @@ export default function AddClasses() {
             style={[styles.listItem, { backgroundColor: colors.card, borderColor: colors.border }]}
             onPress={() => handleSelectSchedule(item)}
         >
-            <Text style={{ color: colors.text }}>{item.name}</Text>
-            <Ionicons name="chevron-forward" size={20} color={colors.text} style={{ opacity: 0.5 }} />
+            <Text style={{ color: colors.text, flex: 1 }}>{item.name}</Text>
+            <Ionicons name="chevron-forward" size={20} color={String(colors.text)} style={{ opacity: 0.5 }} />
         </TouchableOpacity>
     );
 
@@ -126,7 +125,7 @@ export default function AddClasses() {
                     <Ionicons
                         name={isExpanded ? "chevron-up" : "chevron-down"}
                         size={20}
-                        color={colors.text}
+                        color={String(colors.text)}
                         style={{ opacity: 0.5 }}
                     />
                 </TouchableOpacity>
@@ -143,11 +142,12 @@ export default function AddClasses() {
                                             {cls.type} {cls.group ? `- Gr. ${cls.group}` : ''}
                                         </Text>
                                         <Text style={{ color: colors.text, opacity: 0.7, fontSize: 13, marginTop: 2 }}>
-                                            {DAY_NAMES[cls.dayID] || 'Nieznany'}, {cls.startTime}-{cls.endTime} • {cls.room}
+                                            {classWhen(cls)}
                                         </Text>
                                         <Text style={{ color: colors.text, opacity: 0.7, fontSize: 13 }}>
                                             {cls.lecturer}
                                         </Text>
+                                        {cls.note && <Text style={{ color: colors.text, fontSize: 13, marginTop: 4 }}>{cls.note}</Text>}
                                     </View>
 
                                     <TouchableOpacity
@@ -156,7 +156,7 @@ export default function AddClasses() {
                                             if (isSaved) {
                                                 removeClass(cls.id);
                                             } else if (selectedSchedule) {
-                                                addClass(cls, selectedSchedule.id);
+                                                addClass(cls);
                                             }
                                         }}
                                     >
@@ -179,10 +179,21 @@ export default function AddClasses() {
         <View style={styles.searchSection}>
             {!selectedSchedule ? (
                 <>
+                    <ScrollView horizontal style={{ flexGrow: 0, flexShrink: 0 }} showsHorizontalScrollIndicator={false}
+                        contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 12, gap: 8 }}>
+                        {semesters.map(s => (
+                            <TouchableOpacity key={s.id} accessibilityRole="button"
+                                accessibilityState={{ selected: semester?.id === s.id }}
+                                onPress={() => loadSchedulesList(s)}
+                                style={[styles.semester, { backgroundColor: semester?.id === s.id ? '#4F46E5' : colors.card }]}>
+                                <Text style={{ color: semester?.id === s.id ? '#FFF' : colors.text, fontWeight: '600' }}>{s.name}</Text>
+                            </TouchableOpacity>
+                        ))}
+                    </ScrollView>
                     <TextInput
                         style={[styles.searchInput, { backgroundColor: colors.card, color: colors.text, borderColor: colors.border }]}
                         placeholder="Wyszukaj kierunek..."
-                        placeholderTextColor={colors.text + '80'}
+                        placeholderTextColor={dark ? '#A1A1AA' : '#71717A'}
                         value={searchQuery}
                         onChangeText={setSearchQuery}
                     />
@@ -191,9 +202,21 @@ export default function AddClasses() {
                             <ActivityIndicator size="large" color="#4F46E5" style={{ marginTop: 20 }} />
                             <Text style={{ color: colors.text }}>Łączenie z serwerami Moria...</Text>
                         </View>
+                    ) : hasSchedulesError ? (
+                        <View style={[styles.feedbackCard, { borderColor: colors.border }]}>
+                            <Text style={[styles.feedbackTitle, { color: colors.text }]}>Nie udało się pobrać kierunków</Text>
+                            <TouchableOpacity style={styles.retryButton} onPress={() => loadSchedulesList(semester)}>
+                                <Text style={styles.retryButtonText}>Spróbuj ponownie</Text>
+                            </TouchableOpacity>
+                        </View>
                     ) : (
                         <FlatList
                             data={filteredSchedules}
+                            ListEmptyComponent={
+                                <Text style={[styles.feedbackText, { color: colors.text }]}>
+                                    {schedules.length ? 'Brak pasujących kierunków.' : 'Moria nie udostępnia jeszcze planów na ten semestr.'}
+                                </Text>
+                            }
                             keyExtractor={item => item.id.toString()}
                             renderItem={renderScheduleItem}
                             contentContainerStyle={styles.listContainer}
@@ -204,7 +227,10 @@ export default function AddClasses() {
             ) : (
                 <>
                     <View style={[styles.selectedHeader, { borderBottomColor: colors.border }]}>
-                        <TouchableOpacity style={styles.backButton} onPress={() => setSelectedSchedule(null)}>
+                        <TouchableOpacity style={styles.backButton} onPress={() => {
+                            classesRequestId.current += 1;
+                            setSelectedSchedule(null);
+                        }}>
                             <Ionicons name="arrow-back" size={24} color="#4F46E5" />
                             <Text style={styles.backButtonText}>Wróć</Text>
                         </TouchableOpacity>
@@ -215,12 +241,39 @@ export default function AddClasses() {
 
                     {isLoadingClasses ? (
                         <ActivityIndicator size="large" color="#4F46E5" style={{ marginTop: 20 }} />
+                    ) : hasClassesError ? (
+                        <View style={[styles.feedbackCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                            <Ionicons name="cloud-offline-outline" size={40} color={String(colors.text)} style={styles.feedbackIcon} />
+                            <Text style={[styles.feedbackTitle, { color: colors.text }]}>Nie udało się pobrać przedmiotów</Text>
+                            <Text style={[styles.feedbackText, { color: colors.text }]}>Sprawdź połączenie i spróbuj ponownie.</Text>
+                            <TouchableOpacity style={styles.retryButton} onPress={() => handleSelectSchedule(selectedSchedule)}>
+                                <Text style={styles.retryButtonText}>Spróbuj ponownie</Text>
+                            </TouchableOpacity>
+                        </View>
+                    ) : groupedClasses.length === 0 ? (
+                        <View style={[styles.feedbackCard, { borderColor: colors.border }]}>
+                            <Ionicons name="book-outline" size={40} color={String(colors.text)} style={styles.feedbackIcon} />
+                            <Text style={[styles.feedbackTitle, { color: colors.text }]}>Brak dostępnych przedmiotów</Text>
+                            <Text style={[styles.feedbackText, { color: colors.text }]}>Brak dostępnych przedmiotów w systemie UMCS Moria dla tego kierunku.</Text>
+                        </View>
                     ) : (
                         <FlatList
                             data={groupedClasses}
                             keyExtractor={item => item.subjectName}
                             renderItem={renderGroupedSubject}
                             contentContainerStyle={styles.listContainer}
+                            ListHeaderComponent={
+                                <View style={[styles.instructionCard, {
+                                    backgroundColor: dark ? 'rgba(165, 180, 252, 0.14)' : 'rgba(79, 70, 229, 0.10)',
+                                    borderColor: dark ? 'rgba(165, 180, 252, 0.55)' : 'rgba(79, 70, 229, 0.35)',
+                                    borderLeftColor: dark ? '#A5B4FC' : '#4F46E5',
+                                }]}>
+                                    <Ionicons name="information-circle" size={24} color={dark ? '#A5B4FC' : '#4F46E5'} />
+                                    <Text style={[styles.instructionText, { color: colors.text }]}>
+                                        Wybierz przedmioty z tego kierunku, które chcesz dodać do planu!
+                                    </Text>
+                                </View>
+                            }
                         />
                     )}
                 </>
@@ -231,6 +284,7 @@ export default function AddClasses() {
 
 const styles = StyleSheet.create({
     searchSection: { flex: 1 },
+    semester: { borderRadius: 12, paddingVertical: 9, paddingHorizontal: 14 },
     searchInput: { margin: 16, height: 40, borderRadius: 8, paddingHorizontal: 12, borderWidth: 1 },
     listContainer: { padding: 16, paddingBottom: 40, gap: 10 },
     listItem: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 16, borderRadius: 8, borderWidth: 1, marginBottom: 8 },
@@ -238,6 +292,14 @@ const styles = StyleSheet.create({
     backButton: { flexDirection: 'row', alignItems: 'center', marginRight: 12 },
     backButtonText: { color: '#4F46E5', fontSize: 16, fontWeight: '500', marginLeft: 4 },
     selectedTitle: { flex: 1, fontSize: 16, fontWeight: '600' },
+    instructionCard: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16, borderRadius: 12, borderWidth: 1, borderLeftWidth: 4, marginBottom: 8 },
+    instructionText: { flex: 1, fontSize: 15, lineHeight: 22, fontWeight: '700' },
+    feedbackCard: { alignItems: 'center', margin: 16, padding: 24, borderRadius: 12, borderWidth: 1 },
+    feedbackIcon: { opacity: 0.45, marginBottom: 12 },
+    feedbackTitle: { fontSize: 17, fontWeight: '600', textAlign: 'center', marginBottom: 8 },
+    feedbackText: { fontSize: 14, opacity: 0.7, textAlign: 'center', lineHeight: 20 },
+    retryButton: { backgroundColor: '#4F46E5', borderRadius: 8, paddingHorizontal: 16, paddingVertical: 10, marginTop: 20 },
+    retryButtonText: { color: '#FFFFFF', fontSize: 14, fontWeight: '600' },
     accordionContainer: { borderRadius: 8, borderWidth: 1, marginBottom: 8, overflow: 'hidden' },
     accordionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 16 },
     accordionTitle: { fontSize: 15, fontWeight: '600', flex: 1, paddingRight: 10 },

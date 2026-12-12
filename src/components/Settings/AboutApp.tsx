@@ -1,6 +1,6 @@
 import React from 'react';
 import {View, Text, StyleSheet, ScrollView, Image, TouchableOpacity, useColorScheme, Platform} from 'react-native';
-import { useTheme } from '@react-navigation/native';
+import { useTheme } from 'expo-router';
 import Constants from 'expo-constants';
 import * as WebBrowser from 'expo-web-browser';
 
@@ -14,7 +14,7 @@ export default function AboutApp() {
 
         await WebBrowser.openBrowserAsync(policyUrl, {
             presentationStyle: WebBrowser.WebBrowserPresentationStyle.PAGE_SHEET,
-            toolbarColor: colors.card,
+            toolbarColor: String(colors.card),
             controlsColor: '#4F46E5',
         });
     };

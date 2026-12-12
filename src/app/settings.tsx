@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Platform } from 'react-native';
-import { useTheme } from '@react-navigation/native';
-import { useRouter } from 'expo-router';
+import { useRouter, useTheme } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -34,7 +33,7 @@ export default function ManageScreen() {
                     <Ionicons
                         name={activeTab === 'my_classes' ? "bookmark" : "bookmark-outline"}
                         size={22}
-                        color={activeTab === 'my_classes' ? '#4F46E5' : colors.text}
+                        color={activeTab === 'my_classes' ? '#4F46E5' : String(colors.text)}
                         style={{ opacity: activeTab === 'my_classes' ? 1 : 0.5, marginBottom: 6 }}
                     />
                     <Text style={[styles.tabText, { color: activeTab === 'my_classes' ? '#4F46E5' : colors.text, opacity: activeTab === 'my_classes' ? 1 : 0.5 }]}>
@@ -54,7 +53,7 @@ export default function ManageScreen() {
                     <Ionicons
                         name={activeTab === 'add_classes' ? "add-circle" : "add-circle-outline"}
                         size={22}
-                        color={activeTab === 'add_classes' ? '#4F46E5' : colors.text}
+                        color={activeTab === 'add_classes' ? '#4F46E5' : String(colors.text)}
                         style={{ opacity: activeTab === 'add_classes' ? 1 : 0.5, marginBottom: 6 }}
                     />
                     <Text style={[styles.tabText, { color: activeTab === 'add_classes' ? '#4F46E5' : colors.text, opacity: activeTab === 'add_classes' ? 1 : 0.5 }]}>
@@ -74,7 +73,7 @@ export default function ManageScreen() {
                     <Ionicons
                         name={activeTab === 'about' ? "information-circle" : "information-circle-outline"}
                         size={22}
-                        color={activeTab === 'about' ? '#4F46E5' : colors.text}
+                        color={activeTab === 'about' ? '#4F46E5' : String(colors.text)}
                         style={{ opacity: activeTab === 'about' ? 1 : 0.5, marginBottom: 6 }}
                     />
                     <Text style={[styles.tabText, { color: activeTab === 'about' ? '#4F46E5' : colors.text, opacity: activeTab === 'about' ? 1 : 0.5 }]}>
